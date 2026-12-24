@@ -35,6 +35,20 @@ class PostgresConfig:
 
 
 @dataclass(slots=True)
+class MeshcoreConfig:
+    """MeshCore JSON feed (e.g. rustrepeater's MeshCore airframe).
+
+    When enabled, the collector subscribes to ``topic_prefix + topic_suffix``
+    (an MQTT topic filter) in addition to the Meshtastic filter, and stores the
+    JSON documents in the dedicated ``meshcore_*`` tables.
+    """
+
+    enabled: bool = False
+    topic_prefix: str = "rustrepeater/meshcore"
+    topic_suffix: str = "/#"
+
+
+@dataclass(slots=True)
 class ChannelKey:
     """A channel encryption key mapping."""
 
@@ -48,6 +62,7 @@ class AppConfig:
 
     mqtt: MqttConfig = field(default_factory=MqttConfig)
     postgres: PostgresConfig = field(default_factory=PostgresConfig)
+    meshcore: MeshcoreConfig = field(default_factory=MeshcoreConfig)
 
     # Default key used when no channel-specific key matches.
     # This is the well-known Meshtastic LongFast default key.
@@ -75,6 +90,9 @@ def _apply_env_overrides(config: AppConfig) -> None:
         "COLLECTOR_POSTGRES_USER": ("postgres", "user"),
         "COLLECTOR_POSTGRES_PASSWORD": ("postgres", "password"),
         "COLLECTOR_POSTGRES_DBNAME": ("postgres", "dbname"),
+        "COLLECTOR_MESHCORE_ENABLED": ("meshcore", "enabled"),
+        "COLLECTOR_MESHCORE_TOPIC_PREFIX": ("meshcore", "topic_prefix"),
+        "COLLECTOR_MESHCORE_TOPIC_SUFFIX": ("meshcore", "topic_suffix"),
         "COLLECTOR_DEFAULT_KEY": (None, "default_key"),
         "COLLECTOR_LOG_LEVEL": (None, "log_level"),
     }
@@ -132,6 +150,12 @@ def load_config(config_path: str | os.PathLike | None = None) -> AppConfig:
                 for k, v in data["postgres"].items():
                     if hasattr(config.postgres, k):
                         setattr(config.postgres, k, v)
+
+            # MeshCore section
+            if "meshcore" in data and isinstance(data["meshcore"], dict):
+                for k, v in data["meshcore"].items():
+                    if hasattr(config.meshcore, k):
+                        setattr(config.meshcore, k, v)
 
             # Top-level settings
             if "default_key" in data:

@@ -12,7 +12,7 @@ import time
 import paho.mqtt.client as mqtt
 from meshtastic import config_pb2, mesh_pb2, mqtt_pb2, portnums_pb2
 
-from . import database
+from . import database, meshcore
 from .config import AppConfig
 from .decryption import attempt_decryption
 
@@ -211,11 +211,19 @@ def _upsert_gateway_node(gateway_id_str: str) -> None:
     database.upsert_node(node_data)
 
 
-def _on_message(config: AppConfig):
+def _on_message(config: AppConfig, meshcore_prefixes: list[str]):
     """Return a closure for the MQTT on_message callback."""
 
     def callback(client: mqtt.Client, userdata, msg: mqtt.MQTTMessage) -> None:
         logger.debug("Received %d bytes on %s", len(msg.payload), msg.topic)
+
+        # MeshCore JSON feed: route by topic prefix, never touch protobuf.
+        if meshcore.is_meshcore_topic(msg.topic, meshcore_prefixes):
+            try:
+                meshcore.handle_message(msg.topic, msg.payload, meshcore_prefixes)
+            except Exception as e:
+                logger.error("Error handling MeshCore message on %s: %s", msg.topic, e)
+            return
 
         # Skip JSON messages
         if "/json/" in msg.topic:
@@ -305,9 +313,10 @@ def _on_message(config: AppConfig):
 
 def _on_connect(client: mqtt.Client, userdata, flags, rc, properties=None) -> None:
     """Callback for successful MQTT connection."""
-    topic = userdata.get("topic", "msh/#")
-    logger.info("Connected to MQTT broker, subscribing to %s", topic)
-    client.subscribe(topic)
+    topics = userdata.get("topics", ["msh/#"])
+    logger.info("Connected to MQTT broker, subscribing to %s", ", ".join(topics))
+    for topic in topics:
+        client.subscribe(topic)
 
 
 def _on_disconnect(client: mqtt.Client, userdata, flags, rc, properties=None) -> None:
@@ -324,11 +333,23 @@ def run(config: AppConfig) -> None:
     Handles reconnection with exponential backoff.
     """
     topic = f"{config.mqtt.topic_prefix}{config.mqtt.topic_suffix}"
+    topics = [topic]
+
+    meshcore_prefixes: list[str] = []
+    if config.meshcore.enabled:
+        mc_filter = f"{config.meshcore.topic_prefix}{config.meshcore.topic_suffix}"
+        topics.append(mc_filter)
+        meshcore_prefixes = meshcore.topic_prefixes([mc_filter])
+        logger.info(
+            "MeshCore feed enabled: %s (prefixes: %s)",
+            mc_filter,
+            ", ".join(meshcore_prefixes),
+        )
 
     client = mqtt.Client(
         mqtt.CallbackAPIVersion.VERSION2,
         client_id=config.mqtt.client_id,
-        userdata={"topic": topic},
+        userdata={"topics": topics},
     )
 
     if config.mqtt.username:
@@ -336,7 +357,7 @@ def run(config: AppConfig) -> None:
 
     client.on_connect = _on_connect
     client.on_disconnect = _on_disconnect
-    client.on_message = _on_message(config)
+    client.on_message = _on_message(config, meshcore_prefixes)
 
     # Connect with retry
     max_retries = 10

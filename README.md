@@ -10,6 +10,7 @@ A lightweight Meshtastic MQTT to PostgreSQL collector. Listens to an MQTT broker
 - Stores full packet history in `packet_history` table
 - Tracks node info (name, hardware, role, etc.) in `node_info` table
 - Deduplicates packets via `(mesh_packet_id, gateway_id)` unique constraint
+- Optionally collects a MeshCore JSON feed (e.g. rustrepeater's MeshCore airframe) into dedicated `meshcore_*` tables in the same database
 - Runs in Docker with docker-compose (PostgreSQL included or bring your own)
 
 ## Quick Start
@@ -74,6 +75,9 @@ All settings can be overridden via environment variables:
 | `COLLECTOR_POSTGRES_PASSWORD` | PostgreSQL password | `postgres` |
 | `COLLECTOR_POSTGRES_DBNAME` | PostgreSQL database | `meshtastic` |
 | `COLLECTOR_DEFAULT_KEY` | Default decryption key (base64) | LongFast key |
+| `COLLECTOR_MESHCORE_ENABLED` | Collect the MeshCore JSON feed | `false` |
+| `COLLECTOR_MESHCORE_TOPIC_PREFIX` | MeshCore topic prefix | `rustrepeater/meshcore` |
+| `COLLECTOR_MESHCORE_TOPIC_SUFFIX` | MeshCore topic suffix | `/#` |
 | `COLLECTOR_LOG_LEVEL` | Log level | `INFO` |
 
 ## Database Schema
@@ -85,6 +89,17 @@ Stores every received packet with full metadata, raw payload, and the original S
 ### node_info
 
 Tracks Meshtastic nodes seen on the mesh. Updated when NODEINFO packets are received, or when a new gateway is encountered. Uses upsert semantics to merge new data while preserving `first_seen`.
+
+### meshcore_* tables (MeshCore feed)
+
+When `meshcore.enabled` is true, the collector also subscribes to the MeshCore topic filter and stores JSON documents in dedicated tables — they never touch the Meshtastic schema:
+
+- `meshcore_packets` — per-frame `rx` snoop documents (seq, ts, rssi, snr, hops, path, channel, packet type, decoded text, framing, full payload JSONB, msg hash)
+- `meshcore_status` — periodic `status` snapshots (counters, duty cycle, identity, uptime)
+- `meshcore_metrics` — `metrics` counter documents
+- `meshcore_tx` — `tx` on-air receipts
+
+Every row keeps the complete source document in a `payload` JSONB column, so no data is lost to schema drift.
 
 ## Development
 

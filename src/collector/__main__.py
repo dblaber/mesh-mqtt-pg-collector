@@ -46,6 +46,13 @@ def main() -> None:
         config.postgres.dbname,
     )
 
+    if config.meshcore.enabled:
+        logger.info(
+            "MeshCore feed: %s%s",
+            config.meshcore.topic_prefix,
+            config.meshcore.topic_suffix,
+        )
+
     channel_count = len(config.channel_keys)
     if channel_count:
         logger.info(

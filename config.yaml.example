@@ -38,5 +38,17 @@ channel_keys: []
   # - name: "MyPrivateChannel"
   #   key: "another_base64_key=="
 
+# --- MeshCore feed ---
+# Optional second MQTT subscription for MeshCore JSON feeds (e.g.
+# rustrepeater's MeshCore airframe, which publishes rx/status/metrics/tx
+# documents under its own topic root). When enabled, these documents are
+# stored in dedicated meshcore_* tables (meshcore_packets, meshcore_status,
+# meshcore_metrics, meshcore_tx) in the same PostgreSQL database — they never
+# touch the Meshtastic packet_history/node_info schema.
+meshcore:
+  enabled: false                        # COLLECTOR_MESHCORE_ENABLED
+  topic_prefix: "rustrepeater/meshcore" # COLLECTOR_MESHCORE_TOPIC_PREFIX
+  topic_suffix: "/#"                    # COLLECTOR_MESHCORE_TOPIC_SUFFIX
+
 # --- Logging ---
 log_level: "INFO"                     # COLLECTOR_LOG_LEVEL

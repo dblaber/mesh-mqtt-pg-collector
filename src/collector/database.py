@@ -40,6 +40,7 @@ def init_pool(config: PostgresConfig) -> None:
         if conn:
             try:
                 _create_tables(conn)
+                _create_meshcore_tables(conn)
             finally:
                 release_connection(conn)
 
@@ -137,6 +138,221 @@ def _create_tables(conn) -> None:
     except Exception as e:
         conn.rollback()
         logger.error("Error creating tables: %s", e)
+
+
+def _create_meshcore_tables(conn) -> None:
+    """Create the MeshCore feed tables if they do not already exist.
+
+    These are separate from the Meshtastic ``packet_history``/``node_info``
+    tables: MeshCore JSON snoop documents (rx/status/metrics/tx) land here.
+    Every table also carries the full source document as ``payload`` JSONB so
+    nothing is lost to schema drift.
+    """
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS meshcore_packets (
+                    id BIGSERIAL PRIMARY KEY,
+                    "timestamp" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+                    event_ts TIMESTAMP WITH TIME ZONE,
+                    topic TEXT NOT NULL,
+                    seq BIGINT,
+                    slot TEXT,
+                    protocol TEXT,
+                    kind TEXT,
+                    packet_type TEXT,
+                    decoded BOOLEAN,
+                    dup BOOLEAN,
+                    tried_default BOOLEAN,
+                    len INTEGER,
+                    rssi INTEGER,
+                    snr REAL,
+                    hops INTEGER,
+                    hop_start INTEGER,
+                    path TEXT,
+                    channel TEXT,
+                    channel_hash INTEGER,
+                    from_node TEXT,
+                    to_node TEXT,
+                    msg_id TEXT,
+                    mc_dest_hash INTEGER,
+                    mc_src_hash INTEGER,
+                    portnum BIGINT,
+                    name TEXT,
+                    text TEXT,
+                    preview TEXT,
+                    route TEXT,
+                    framing JSONB,
+                    payload JSONB NOT NULL,
+                    msg_hash TEXT
+                );
+            """)
+            cur.execute("""
+                CREATE INDEX IF NOT EXISTS idx_meshcore_packets_event_ts
+                    ON meshcore_packets (event_ts);
+            """)
+            cur.execute("""
+                CREATE INDEX IF NOT EXISTS idx_meshcore_packets_msg_hash
+                    ON meshcore_packets (msg_hash);
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS meshcore_status (
+                    id BIGSERIAL PRIMARY KEY,
+                    "timestamp" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+                    event_ts TIMESTAMP WITH TIME ZONE,
+                    topic TEXT NOT NULL,
+                    client_id TEXT,
+                    radio TEXT,
+                    online BOOLEAN,
+                    rx BIGINT,
+                    tx BIGINT,
+                    relayed BIGINT,
+                    dup BIGINT,
+                    skip BIGINT,
+                    mc_raw BIGINT,
+                    mc_fwd BIGINT,
+                    mc_dup BIGINT,
+                    crc_err BIGINT,
+                    hdr_err BIGINT,
+                    tx_err BIGINT,
+                    budget_drops BIGINT,
+                    duty_used_ms BIGINT,
+                    duty_budget_ms BIGINT,
+                    uptime_s BIGINT,
+                    neighbours INTEGER,
+                    slot_switches BIGINT,
+                    monitor BOOLEAN,
+                    survey BOOLEAN,
+                    identity JSONB,
+                    slots JSONB,
+                    payload JSONB NOT NULL
+                );
+            """)
+            cur.execute("""
+                CREATE INDEX IF NOT EXISTS idx_meshcore_status_event_ts
+                    ON meshcore_status (event_ts);
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS meshcore_metrics (
+                    id BIGSERIAL PRIMARY KEY,
+                    "timestamp" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+                    event_ts TIMESTAMP WITH TIME ZONE,
+                    topic TEXT NOT NULL,
+                    radio TEXT,
+                    bus JSONB,
+                    counters JSONB,
+                    gauge JSONB,
+                    identity JSONB,
+                    slots JSONB,
+                    payload JSONB NOT NULL
+                );
+            """)
+            cur.execute("""
+                CREATE INDEX IF NOT EXISTS idx_meshcore_metrics_event_ts
+                    ON meshcore_metrics (event_ts);
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS meshcore_tx (
+                    id BIGSERIAL PRIMARY KEY,
+                    "timestamp" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+                    event_ts TIMESTAMP WITH TIME ZONE,
+                    topic TEXT NOT NULL,
+                    seq BIGINT,
+                    radio TEXT,
+                    kind TEXT,
+                    line TEXT,
+                    chip JSONB,
+                    payload JSONB NOT NULL
+                );
+            """)
+            cur.execute("""
+                CREATE INDEX IF NOT EXISTS idx_meshcore_tx_event_ts
+                    ON meshcore_tx (event_ts);
+            """)
+        conn.commit()
+        logger.info("MeshCore tables checked/created successfully")
+    except Exception as e:
+        conn.rollback()
+        logger.error("Error creating MeshCore tables: %s", e)
+
+
+def insert_meshcore_packet(packet_data: dict) -> None:
+    """Insert one MeshCore rx document into meshcore_packets."""
+    _insert_meshcore("meshcore_packets", packet_data)
+
+
+def insert_meshcore_status(status_data: dict) -> None:
+    """Insert one MeshCore status document into meshcore_status."""
+    _insert_meshcore("meshcore_status", status_data)
+
+
+def insert_meshcore_metrics(metrics_data: dict) -> None:
+    """Insert one MeshCore metrics document into meshcore_metrics."""
+    _insert_meshcore("meshcore_metrics", metrics_data)
+
+
+def insert_meshcore_tx(tx_data: dict) -> None:
+    """Insert one MeshCore tx document into meshcore_tx."""
+    _insert_meshcore("meshcore_tx", tx_data)
+
+
+_MESHCORE_COLUMNS = {
+    "meshcore_packets": [
+        "event_ts", "topic", "seq", "slot", "protocol", "kind", "packet_type",
+        "decoded", "dup", "tried_default", "len", "rssi", "snr", "hops",
+        "hop_start", "path", "channel", "channel_hash", "from_node", "to_node",
+        "msg_id", "mc_dest_hash", "mc_src_hash", "portnum", "name", "text",
+        "preview", "route", "framing", "payload", "msg_hash",
+    ],
+    "meshcore_status": [
+        "event_ts", "topic", "client_id", "radio", "online", "rx", "tx",
+        "relayed", "dup", "skip", "mc_raw", "mc_fwd", "mc_dup", "crc_err",
+        "hdr_err", "tx_err", "budget_drops", "duty_used_ms", "duty_budget_ms",
+        "uptime_s", "neighbours", "slot_switches", "monitor", "survey",
+        "identity", "slots", "payload",
+    ],
+    "meshcore_metrics": [
+        "event_ts", "topic", "radio", "bus", "counters", "gauge", "identity",
+        "slots", "payload",
+    ],
+    "meshcore_tx": [
+        "event_ts", "topic", "seq", "radio", "kind", "line", "chip", "payload",
+    ],
+}
+
+
+def _insert_meshcore(table: str, row: dict) -> None:
+    """Insert a row into one of the meshcore_* tables.
+
+    Columns are whitelisted per table; unknown keys are ignored. Failures are
+    logged, never raised — a bad MeshCore document must not take down the
+    Meshtastic collection path sharing this process.
+    """
+    conn = get_connection()
+    if not conn:
+        logger.warning("No database connection available, dropping MeshCore row")
+        return
+
+    columns = _MESHCORE_COLUMNS[table]
+    data = {k: row.get(k) for k in columns}
+    # event_ts is the feed's own epoch; fall back to insert time.
+    if data.get("event_ts") is None:
+        data["event_ts"] = datetime.now(tz=timezone.utc)
+
+    col_list = ", ".join(columns)
+    placeholders = ", ".join(f"%({c})s" for c in columns)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                f'INSERT INTO {table} ({col_list}) VALUES ({placeholders});',
+                data,
+            )
+        conn.commit()
+    except Exception as e:
+        conn.rollback()
+        logger.error("Error inserting MeshCore row into %s: %s", table, e)
+    finally:
+        release_connection(conn)
 
 
 def insert_packet(packet_data: dict) -> None:
